@@ -1,0 +1,12 @@
+services:
+  api:
+    build: ./backend
+    ports: ["12300:12300"]
+    environment:
+      BARKLATCH_DB: /data/barklatch.db
+    volumes:
+      - ./data:/data
+  web:
+    build: ./frontend
+    ports: ["7300:80"]
+    depends_on: [api]
