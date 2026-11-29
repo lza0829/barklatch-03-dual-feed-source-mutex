@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import PROJECT_NAME
 from app.routers import align, boards, feeds, latch, miss, settings, windows, writes
 from app.seed import seed_if_empty
+from app.services.feedlock import FEED_MUTEX_ARM
 
 seed_if_empty()
 
@@ -15,4 +16,4 @@ for mod in (boards, feeds, latch, windows, writes, miss, align, settings):
 
 @app.get("/api/健康")
 def health_check():
-    return {"产品": PROJECT_NAME, "状态": "正常"}
+    return {"产品": PROJECT_NAME, "状态": "正常", "互斥臂": FEED_MUTEX_ARM}

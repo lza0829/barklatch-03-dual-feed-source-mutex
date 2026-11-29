@@ -14,9 +14,13 @@ def connect() -> sqlite3.Connection:
 
 
 @contextmanager
-def db():
+def db(immediate: bool = False):
+    """immediate=True 时进库即取写锁（BEGIN IMMEDIATE），
+    喂狗/收口等「先查后写」的拍序靠它串行化，两人同点也不会双开令牌。"""
     conn = connect()
     try:
+        if immediate:
+            conn.execute("BEGIN IMMEDIATE")
         yield conn
         conn.commit()
     except Exception:
@@ -44,8 +48,31 @@ def init_schema(conn: sqlite3.Connection) -> None:
           generation INTEGER NOT NULL,
           at TEXT NOT NULL,
           source TEXT NOT NULL DEFAULT '人工',
+          hold_id INTEGER,
+          kind TEXT NOT NULL DEFAULT '开喂',
+          extend_sec INTEGER NOT NULL DEFAULT 0 CHECK (extend_sec >= 0),
           FOREIGN KEY(board_id) REFERENCES boards(id)
         );
+        CREATE TABLE IF NOT EXISTS feed_holds (
+          id INTEGER PRIMARY KEY,
+          board_id INTEGER NOT NULL,
+          generation INTEGER NOT NULL,
+          source TEXT NOT NULL,
+          opened_at TEXT NOT NULL,
+          base_lease_sec INTEGER NOT NULL CHECK (base_lease_sec > 0),
+          extended_sec INTEGER NOT NULL DEFAULT 0 CHECK (extended_sec >= 0 AND extended_sec <= 600),
+          merge_count INTEGER NOT NULL DEFAULT 0 CHECK (merge_count >= 0),
+          lease_until TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT '未收口'
+            CHECK (status IN ('未收口','已收口','已回滚','已到期')),
+          settled_at TEXT,
+          settle_kind TEXT,
+          note TEXT,
+          FOREIGN KEY(board_id) REFERENCES boards(id)
+        );
+        -- 世代令牌：一板至多一枚未收口占用（活令牌唯一兜底）
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_feed_holds_live
+          ON feed_holds(board_id) WHERE status='未收口';
         CREATE TABLE IF NOT EXISTS latch_events (
           id INTEGER PRIMARY KEY,
           board_id INTEGER NOT NULL,
@@ -94,4 +121,19 @@ def init_schema(conn: sqlite3.Connection) -> None:
           value TEXT NOT NULL
         );
         """
+    )
+    _migrate(conn)
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """老库就地升级：补节拍新列、补并喂板规默认值。幂等。"""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(feed_ticks)")}
+    if "hold_id" not in cols:
+        conn.execute("ALTER TABLE feed_ticks ADD COLUMN hold_id INTEGER")
+    if "kind" not in cols:
+        conn.execute("ALTER TABLE feed_ticks ADD COLUMN kind TEXT NOT NULL DEFAULT '开喂'")
+    if "extend_sec" not in cols:
+        conn.execute("ALTER TABLE feed_ticks ADD COLUMN extend_sec INTEGER NOT NULL DEFAULT 0")
+    conn.execute(
+        "INSERT OR IGNORE INTO settings(key, value) VALUES ('merge_max_extend_sec', '300')"
     )

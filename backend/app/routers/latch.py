@@ -45,6 +45,14 @@ def trip_latch(body: TripIn):
             "UPDATE boards SET latch_state='已扳闩' WHERE id=?",
             (body.board_id,),
         )
+        # 扳闩即收回活令牌：未收口占用按扳闩收回落库，世代账不留悬空的拍
+        retracted = conn.execute(
+            "UPDATE feed_holds SET status='已到期', settled_at=?, settle_kind='扳闩收回'"
+            " WHERE board_id=? AND status='未收口'",
+            (now, body.board_id),
+        ).rowcount
+        if retracted:
+            emit(conn, "占用收回", f"板#{body.board_id} 扳闩收回未收口占用×{retracted}", str(body.board_id))
         cur = conn.execute(
             "INSERT INTO latch_events(board_id, action, generation, at, detail) VALUES (?,?,?,?,?)",
             (body.board_id, "扳闩", gen, now, body.reason),
